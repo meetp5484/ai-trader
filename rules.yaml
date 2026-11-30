@@ -1,0 +1,227 @@
+# Changes to this file are picked up by the running bot within 5 minutes (before the next candle check) - no
+# restart needed. A mistake in the file is logged and the previous rules are kept.
+#
+# Agent 2's strategies. Each strategy is checked on its own every 5 minutes and gives its OWN signal
+# (the message and the log say which one). The Risk Manager still applies to all of them together:
+# 1 trade per pair, max open trades, daily loss limit. If two fire on the same pair, the stronger one trades.
+#
+# A strategy:
+#   name / description
+#   enabled           true = the strategy trades | false = switched off (every strategy has this line)
+#   direction         timeframe + points. Its trend picks the side: up = only BUY, down = only SELL.
+#                       method: trend          price beyond both EMAs and the slow EMA sloping (default; "range" = no trade)
+#                       method: ema_alignment  trend flow: fast EMA vs slow EMA only (stays put through pullbacks)
+#   min_confidence    points needed for a signal (default: strategy.min_confidence in config.yaml)
+#   cooldown_minutes  don't repeat this strategy's signal within this time (default: config.yaml)
+#   levels            this strategy's own stop-loss / target settings: swing_lookback, sl_atr_buffer,
+#                     min_sl_atr, risk_reward (default: config.yaml)
+#   action            signal (default) | alert = this strategy only sends messages, no orders
+#   rules             the checks below, in order
+#
+# A rule runs one check on one timeframe, always in the direction picked by the strategy:
+#   points       added when the check passes
+#   miss_points  added when it fails (optional, usually negative)
+#   required     true = if it fails, this strategy gives no signal on this candle
+#   trigger      true = an entry pattern. A signal needs at least one trigger that passed.
+#   action       triggers only: signal | alert (overrides the strategy's action)
+#   enabled      false = switch the rule off without deleting it
+#   params       settings for the check (optional)
+# Alert triggers never add points to a tradeable signal; they are scored on their own.
+#
+# Checks you can use:
+#   price_vs_ema     close on the trend side of an EMA           params: period (default strategy.ema_slow)
+#   rsi_room         RSI not stretched against the trade         params: period, overbought (70), oversold (30)
+#   rsi_level        RSI stretched by a pullback                 params: period, buy_below (45), sell_above (55)
+#   ema_alignment    trend flow: fast EMA above/below slow EMA   params: fast, slow (default strategy.ema_fast/ema_slow)
+#   engulfing        engulfing candle
+#   pin_bar          pin bar / rejection wick
+#   breakout         close beyond the last N candles' high/low   params: lookback (default strategy.breakout_lookback)
+#   strong_candle    share market rule: last candle swallows the previous opposite-colour one,
+#                    body bigger than the wick at its closing end   params: min_body_atr (0.5), max_body_atr (3.0)
+#   momentum_candle  strong candle in the trade's direction: big body, closing near its high (green) / low (red)
+#                                                                params: min_body_pct (60), min_body_atr (0.6)
+#   bb_touch         price tagged the Bollinger band against the trend (upper for SELL, lower for BUY)
+#                    within the last N candles and closed back inside   params: within (2)
+#   bb_width         Bollinger bands at least min_atr x ATR wide (no squeeze)   params: min_atr (2.0)
+#                    Both use strategy.bollinger in config.yaml (period, upper_std, lower_std); a rule can
+#                    override them with params period / upper_std / lower_std (or std for both).
+#   adx_min          market is trending: ADX >= min; align: true = +DI/-DI also point the trade's way
+#                                                                params: period (14), min (20), align (false)
+#   session          only between start and end hour, broker server time (MetaQuotes-Demo = UTC+3)
+#                                                                params: start (7), end (20)
+#   not_extended     don't chase: close at most max_atr ATRs from the EMA   params: period (20), max_atr (1.5)
+#   volume_above_avg tick volume at least factor x the average   params: lookback (20), factor (1.2)
+#   supertrend       Supertrend points the trade's way (line below price = up, above = down)
+#                                                                params: period (10), multiplier (3.0)
+#
+# A strategy can also set min_triggers: N = at least N trigger rules must fire together (default 1).
+# And confirm_candles: 1 = don't enter at the signal candle's close; enter only if the next candle breaks its
+# low (SELL) / high (BUY), at the break price (same stop, target re-measured). No break in time = no trade.
+# Backtest, last 60 days: trend_pullback 65 -> 59 trades, 40.0% -> 39.0% win; bollinger_m15 23 -> 21 trades,
+# 47.8% -> 42.9% win, +8.6R -> +3.7R. So it is off (0) in both strategies.
+#
+# Test changes before trading them:   python backtest.py --source mt5 --days 365
+# Test one strategy on its own:       python backtest.py --strategy bollinger_m15
+# Include alert rules as trades:      python backtest.py --trade-alerts
+
+strategies:
+  # ---------------------------------------------------------------------------------------------
+  - name: trend_pullback
+    enabled: true               # true = this strategy trades | false = switched off
+    description: H1 trend picks the side, M15 confirms, an M5 candle pattern triggers the entry.
+    direction:
+      timeframe: H1
+      points: 40
+    rules:
+      - name: m15_trend_side
+        timeframe: M15
+        check: price_vs_ema
+        points: 15
+        miss_points: -10
+
+      - name: m15_rsi_room
+        timeframe: M15
+        check: rsi_room
+        points: 10
+        miss_points: -15
+
+      - name: m15_adx_trending  # filter: only when M15 is really trending the trade's way (fewer, better trades)
+        timeframe: M15
+        check: adx_min
+        required: true
+        params: {min: 25, align: true}
+
+      - name: engulfing
+        timeframe: M5
+        check: engulfing
+        trigger: true
+        points: 20
+
+      - name: pin_bar
+        timeframe: M5
+        check: pin_bar
+        trigger: true
+        points: 15
+
+      - name: breakout
+        timeframe: M5
+        check: breakout
+        trigger: true
+        points: 15
+
+      - name: strong_candle
+        timeframe: M5
+        check: strong_candle
+        trigger: true
+        points: 20
+        action: alert           # message only until a backtest shows it is worth trading
+        params:
+          min_body_atr: 0.5
+          max_body_atr: 3.0
+
+  # ---------------------------------------------------------------------------------------------
+  - name: bollinger_m15
+    enabled: false              # true = this strategy trades | false = switched off
+    description: >
+      Bollinger pullback traded on M15. M15 gives the entry: price touches the band against the trend and a strong
+      candle closes back inside (SELL: upper band + strong red; BUY: lower band + strong green).
+      H1 trend flow picks the side; H4 and M5 trend flow only add confidence.
+    entry_timeframe: M15        # band touch, strong candle, stop-loss and target all on M15 candles
+    direction:
+      timeframe: H1
+      method: ema_alignment     # H1 trend flow (EMA 50 vs EMA 200)
+      points: 30
+    min_confidence: 90          # H1 + band touch + strong candle = 65; also needs H4 (+15) and M5 or RSI (+10)
+                                # backtest 180 days: 68 trades, 45.6% win, +18.0R (80 gave 92 trades, 42.4%, +16.1R)
+    cooldown_minutes: 60
+    levels:
+      swing_lookback: 3         # stop-loss beyond the last 3 M15 candles ...
+      sl_atr_buffer: 0.3        # ... plus 0.3 x M15 ATR
+      min_sl_atr: 1.0           # at least 1 M15 ATR away
+      risk_reward: 2.0          # target = 2 x the stop distance
+    rules:
+      - name: h4_flow           # confidence: the 4-hour trend agrees
+        timeframe: H4
+        check: ema_alignment
+        points: 15
+        miss_points: -10
+
+      - name: m5_flow           # confidence: the 5-minute trend has turned back the trade's way
+        timeframe: M5
+        check: ema_alignment
+        points: 10
+
+      - name: m15_band_touch    # entry: touched the band against the trend, closed back inside
+        timeframe: M15
+        check: bb_touch
+        required: true
+        points: 15
+        params: {within: 2}  # band settings: strategy.bollinger in config.yaml
+
+      - name: m15_session       # London / New York overlap only (15:00-20:00 server time = UTC+3)
+        timeframe: M15
+        check: session
+        required: true
+        params: {start: 15, end: 20}
+
+      - name: m15_no_squeeze    # skip narrow bands
+        timeframe: M15
+        check: bb_width
+        required: true
+        params: {min_atr: 2.0}
+
+      - name: m15_rsi_stretched # the pullback pushed RSI up (SELL) / down (BUY)
+        timeframe: M15
+        check: rsi_level
+        points: 10
+        params: {buy_below: 45, sell_above: 55}
+
+      - name: m15_strong_candle # entry trigger: strong red (SELL) / strong green (BUY) M15 candle
+        timeframe: M15
+        check: momentum_candle
+        trigger: true
+        points: 20
+        params: {min_body_pct: 60, min_body_atr: 0.6}
+
+  # ---------------------------------------------------------------------------------------------
+  - name: rsi2_pullback
+    enabled: true              # tested, not good enough - true = switch on (start with action: alert)
+    # Backtest 180 days (26-04 to 23-10-2026, XAUUSD + XAGUSD): plain 970 trades, 46.0% win, -83.3R.
+    # With the London/NY session 15-20 (the filter used below): 218 trades, 52.8% win, +10.0R
+    # (first 120 days 48.1% win -7.2R, last 60 days 64.1% win +17.1R; XAUUSD 59.8% win, XAGUSD 45.9%).
+    # All helpful filters combined: 82 trades, 48.8% win, +15.1R, but -3.5R (36.4% win) on the last 60 days.
+    description: >
+      Buy a sharp dip / sell a sharp rally inside a strong trend. H4 price beyond its EMA 200 and H1 EMA 50 vs
+      EMA 200 pick the side. SELL: M15 RSI(2) above 90, then the next M15 candle closes red. BUY: RSI(2) below 10,
+      then a green candle. Stop beyond the last 2 M15 candles, target 1 x the stop (high win rate, small wins).
+    entry_timeframe: M15
+    direction:
+      timeframe: H1
+      method: ema_alignment     # H1 EMA 50 vs EMA 200
+      points: 40
+    min_confidence: 90
+    cooldown_minutes: 30
+    levels:
+      swing_lookback: 2         # stop beyond the setup and entry candles ...
+      sl_atr_buffer: 0.3        # ... plus 0.3 x M15 ATR
+      min_sl_atr: 0.5           # at least half an ATR away
+      risk_reward: 1.0          # target = 1 x the stop
+    rules:
+      - name: m15_session       # London / New York overlap only (15:00-20:00 server time = UTC+3 = 17:30-22:30 IST)
+        timeframe: M15
+        check: session
+        required: true
+        params: {start: 15, end: 20}
+
+      - name: h4_trend_side     # strong trend: H4 price on the trend side of its EMA 200
+        timeframe: H4
+        check: price_vs_ema
+        required: true
+        params: {period: 200}
+
+      - name: m15_rsi2_reversal # entry: RSI(2) stretched on the previous candle, this candle turned back
+        timeframe: M15
+        check: rsi_reversal
+        trigger: true
+        points: 60
+        params: {period: 2, sell_above: 90, buy_below: 10}

@@ -1,0 +1,11 @@
+1. ollama run gemma3:4b "Reply with OK"
+
+2. 
+ai_levels:
+  enabled: true      # false = formula only (instant)
+trade_manager:
+  use_ai: true       # false = rule only (instant)
+
+3. 
+.venv/Scripts/python.exe main.py
+if it keeps failing: ollama pull qwen2.5:3b

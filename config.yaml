@@ -1,0 +1,137 @@
+# AI Trader settings. Secrets (passwords, API keys) go in .env, never here.
+
+# Where prices come from:
+#   demo = fake random candles, so you can test everything without MT5
+#   mt5  = real candles from your MetaTrader 5 terminal (login details in .env)
+data_source: mt5
+#, EURGBP, EURCAD, AUDUSD, AUDCAD, GBPAUD, GBPUSD,GBPCAD, USDCHF,USDCAD, NZDUSD, NZDCAD,  EURCHF
+symbols: [XAUUSD, XAGUSD, EURUSD]  # US30: prices only on MetaQuotes-Demo, the broker disables trading it
+timeframes: [M5, M15, H1, H4]
+candles: 200              # how many closed candles to load per timeframe
+
+charts:
+  dir: charts
+  bars: 100               # candles shown on each image
+  keep_history: false     # true = also keep a timestamped copy of every chart
+
+strategy:
+  rules_file: rules.yaml  # which patterns to look for and what to do with them (direction, setup, triggers)
+  entry_timeframe: M5     # entry, stop-loss and target are set from this timeframe's candles
+  ema_fast: 50
+  ema_slow: 200
+  rsi_period: 15
+  atr_period: 14
+  bollinger:              # Bollinger Bands: used by the charts AND the Bollinger strategy (bb_touch, bb_width)
+    period: 50            # candles in the middle band (simple moving average)
+    upper_std: 2.0        # top band    = middle + this x standard deviation (higher = wider, fewer touches)
+    lower_std: 2.0        # bottom band = middle - this x standard deviation
+  breakout_lookback: 100  # candles used for recent high/low
+  swing_lookback: 100       # candles used to place the stop-loss behind
+  sl_atr_buffer: 0.3      # extra room beyond the swing high/low, in ATRs
+  min_sl_atr: 1.0         # stop-loss is at least this many ATRs from entry
+  risk_reward: 2.0        # take-profit distance = stop-loss distance x this
+  min_confidence: 70      # signals scoring below this are ignored
+  cooldown_minutes: 30    # don't repeat the same signal within this window
+
+ai_review:
+  enabled: false           # true = an AI looks at the charts and confirms or vetoes each signal
+  provider: ollama        # ollama = free local model, no API key | anthropic = Claude (needs ANTHROPIC_API_KEY in .env)
+  model: gemma3:4b        # ollama: a vision model that can read the charts | anthropic: e.g. claude-opus-5-5
+  url: http://localhost:11434   # ollama only
+  timeout_seconds: 120    # ollama only: no answer by then = "AI review unavailable", the signal still goes out
+  num_ctx: 4096           # ollama only: how much the model reads at once (4 chart images fit)
+  send_charts: true       # ollama only: show the model the chart images
+  effort: medium          # anthropic only: low | medium | high
+  veto_below: 50          # AI confidence under this = signal is dropped
+
+ai_levels:                # free local AI (Ollama) picks stop-loss and target; the formula above is the fallback
+  enabled: false        # true = ask the AI for every signal (needs Ollama running with the model below)
+  model: gemma3:4b
+  url: http://localhost:11434
+  timeout_seconds: 120    # use the formula if the AI hasn't answered by then
+  send_charts: true       # show the AI the H1 / M15 / M5 chart images (vision models like gemma3 only)
+  max_sl_atr: 5.0         # reject stops further than this many ATRs (closest allowed: strategy.min_sl_atr)
+  min_risk_reward: 1.5    # reject targets closer than 1.5 x the stop distance
+  max_risk_reward: 4.0    # ... or further than 4 x
+  num_ctx: 4096           # how much text the AI can read at once; lower uses less memory
+
+trade_manager:            # watches open trades after every candle and tightens the stop-loss
+  enabled: true           # true = review open trades on big candles and near the target
+  use_ai: true            # ask the local AI (Ollama, settings below) where to move the stop; the rule is the fallback
+  model: gemma3:4b        # Ollama model used ONLY here, after the order (entries use the formula)
+  url: http://localhost:11434
+  timeout_seconds: 150    # no answer by then = the rule decides
+  num_ctx: 4096           # how much the AI reads at once (recent candles + chart images fit)
+  send_charts: true       # show the AI the chart images (vision models like gemma3 only)
+  big_candle_atr: 2.0     # a closed M5 candle this many ATRs tall (either direction) starts a review
+  near_target_pct: 75     # a trade this % of the way to its target starts a review
+  lock_profit_pct: 50     # rule: near the target, move the stop to lock this % of the open profit
+  min_gap_atr: 0.5        # the new stop stays at least this many ATRs from the current price
+
+target_extension:         # near the target and the move is still strong: push the target 1R further and lock profit
+  enabled: true          # true = the Trade Manager extends targets live (the backtest uses this flag too)
+  trigger_pct: 90         # check once a trade is this % of the way to its target
+  max_rr: 4.0             # never beyond 1:4
+  step_rr: 1.0            # each extension adds 1R (1:2 -> 1:3 -> 1:4)
+  lock_rr: [1, 2]         # stop moves to +1R when extended to 1:3, to +2R when extended to 1:4
+  min_adx: 25             # M15 ADX at least this, with +DI/-DI in the trade's direction
+  trend_timeframes: [H1, H4]  # EMA 50/200 on these must point the trade's way
+  timeframe: M15          # ADX and "last candle closed toward the target" are checked here
+  room_timeframe: H1      # no recent high/low on this timeframe between the price and the new target
+  room_lookback: 50       # candles used for that recent high/low
+  friday_cutoff_hour: 20  # server time: no extensions on Friday after this (null = no cutoff)
+
+notify:
+  channel: whatsapp        # console | whatsapp | telegram
+  send_charts: false       # telegram only: attach the 3 chart images to each signal
+  whatsapp_wait_seconds: 20  # whatsapp only: time for WhatsApp Web to load the chat before pressing Enter
+
+execution:                # Agent 3
+  mode: auto          # off = signals only | approval = ask you first (YES/NO) | auto = trade without asking
+  approval_timeout_minutes: 10   # unanswered signals are dropped after this
+  poll_seconds: 5         # how often to check for your replies and for SL/TP hits
+  max_entry_drift_r: 0.3  # skip if price moved more than 0.3 x the stop distance since the signal
+  breakeven_at_r: 1.0     # move the stop-loss to entry once the trade is +1R (null = never)
+  allow_real_account: false   # refuse to trade unless the MT5 account is a DEMO account
+  magic: 20261021         # tag on the bot's orders, so it never touches trades you open yourself
+  deviation_points: 20    # max slippage MT5 accepts when filling a market order
+  paper_balance: 10000    # starting balance for pretend trading when data_source is demo
+
+risk:                     # Risk Manager - checked before asking you AND again before sending the order
+  risk_per_trade_pct: 1.0 # lot size is set so hitting the stop-loss loses 1% of the balance
+  max_open_trades: 3
+  max_trades_per_symbol: 1  # counts only the bot's own trades
+  one_trade_per_symbol: false  # true = no new trade on a pair while ANY trade runs on it, including ones you opened yourself
+  max_trades_per_day: 3
+  max_daily_loss_pct: 5.0 # stop opening trades for the day once down 5% (closed + open trades)
+  max_spread_of_sl: 0.2   # skip if the spread is more than 20% of the stop-loss distance
+
+backtest:
+  days: 365               # how far back to test (plus a few days of warm-up before that)
+  starting_balance: 10000 # for the account simulation
+  risk_per_trade: 0.01    # 1% of the balance risked per trade
+  max_hold_hours: 24      # close a trade at market if neither SL nor TP is hit by then
+  one_trade_at_a_time: true  # per symbol: ignore new signals while a trade is open
+  # Spread in price units, used when the data has no recorded spread (demo data).
+  # MT5 history includes the broker's real spread for every candle, which is used instead.
+  spread:
+    XAUUSD: 0.30
+    XAGUSD: 0.03
+    EURUSD: 0.00012
+    EURGBP: 0.00012
+    EURCHF: 0.00012
+    EURCAD: 0.00012
+    USDCAD: 0.00012
+    AUDUSD: 0.00012
+    AUDCAD: 0.00012
+    GBPAUD: 0.00012
+    GBPUSD: 0.00012
+    GBPCAD: 0.00012
+    USDCHF: 0.00012
+    NZDUSD: 0.00012
+    NZDCAD: 0.00012
+  reports_dir: reports
+
+schedule:
+  every_minutes: 5
+  delay_seconds: 5        # wait after the candle closes so the broker has the final price

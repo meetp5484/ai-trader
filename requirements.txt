@@ -1,0 +1,13 @@
+pandas>=2.2
+numpy>=1.26
+matplotlib>=3.8
+mplfinance>=0.12.10b0
+pyyaml>=6.0
+python-dotenv>=1.0
+requests>=2.31
+anthropic>=0.70
+pytest>=8.0
+# Official MetaTrader 5 bridge (Windows only)
+MetaTrader5>=5.0.45; sys_platform == "win32"
+# WhatsApp messages through WhatsApp Web in your default browser (notify.channel: whatsapp)
+pyautogui>=0.9.54
