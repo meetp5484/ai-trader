@@ -344,3 +344,5 @@ can practise the YES/NO replies without MT5. `main.py --once` never places order
 
 > No strategy guarantees profit. Keep this on a demo account until the backtest and demo results
 > prove it works. Make sure your broker is legal in your country.
+#   a i - t r a d e r  
+ 
