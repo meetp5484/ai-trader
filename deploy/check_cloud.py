@@ -1,7 +1,7 @@
 """Check the cloud setup before starting the bot.
 
     python deploy/check_cloud.py          # last closed candle of every symbol + timeframe from TradingView
-    python deploy/check_cloud.py --send   # ...and send ONE WhatsApp test message through CallMeBot
+    python deploy/check_cloud.py --send   # ...and send ONE test message (Telegram or WhatsApp)
 
 Compare the printed prices and candle times with your MT5 chart: they should be within a few cents/pips and
 show the same candle times (server time). If the times are off by whole hours, change
@@ -22,7 +22,7 @@ from trader.notify import make_notifier  # noqa: E402
 def main() -> int:
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     p.add_argument("--config", default=str(ROOT / "config.cloud.yaml"))
-    p.add_argument("--send", action="store_true", help="also send one WhatsApp test message")
+    p.add_argument("--send", action="store_true", help="also send one test message to your phone")
     args = p.parse_args()
 
     cfg = load_config(args.config)
@@ -47,10 +47,10 @@ def main() -> int:
 
     if args.send:
         notifier = make_notifier(cfg)
-        notifier.send("✅ AI Trader cloud test: WhatsApp works. You'll get signals here.")
+        notifier.send(f"✅ AI Trader cloud test: {cfg['notify']['channel']} works. You'll get signals here.")
         if hasattr(notifier, "close"):
             notifier.close()
-        print("Test message sent - check WhatsApp (see the log above for any CallMeBot error).")
+        print(f"Test message sent - check {cfg['notify']['channel']} on your phone.")
 
     print("\nAll good." if not failed else f"\n{failed} check(s) failed - see above.")
     return 1 if failed else 0

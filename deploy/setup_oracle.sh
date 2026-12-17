@@ -24,7 +24,13 @@ if [ ! -f .env ]; then
   echo "!! .env is missing. Copy it from your PC (see deploy/ORACLE_SETUP.md step 5), then run this again."
   exit 1
 fi
-for key in TV_USERNAME TV_PASSWORD CALLMEBOT_APIKEY WHATSAPP_TO; do
+CHANNEL="$(grep -E '^  channel:' config.cloud.yaml | awk '{print $2}')"
+case "$CHANNEL" in
+  telegram)  KEYS="TELEGRAM_BOT_TOKEN TELEGRAM_CHAT_ID" ;;
+  callmebot) KEYS="CALLMEBOT_APIKEY WHATSAPP_TO" ;;
+  *)         KEYS="" ;;
+esac
+for key in TV_USERNAME TV_PASSWORD $KEYS; do
   if ! grep -Eq "^${key}=.+" .env; then
     echo "!! $key is empty in .env"
   fi
@@ -39,7 +45,7 @@ sudo systemctl enable ai-trader >/dev/null
 echo
 echo "Done. Next:"
 echo "  .venv/bin/python deploy/check_cloud.py           # prices from TradingView (sends nothing)"
-echo "  .venv/bin/python deploy/check_cloud.py --send    # also one WhatsApp test message"
+echo "  .venv/bin/python deploy/check_cloud.py --send    # also one test message to your phone"
 echo "  sudo systemctl start ai-trader                   # start the bot"
 echo "  sudo systemctl status ai-trader                  # is it running?"
 echo "  tail -f logs/trader.log                          # watch it (Ctrl+C to stop watching)"

@@ -129,7 +129,8 @@ Logs: `logs\trader.log`. Every snapshot, signal, veto and error: `data\bus.sqlit
 ### Run 24/7 in the cloud (free)
 
 Your PC can be off: the bot runs on a free Oracle Cloud Linux server with **your same strategies** (rules.yaml),
-prices from **TradingView** (`data_source: tradingview`) and WhatsApp through **CallMeBot** (`notify.channel: callmebot`).
+prices from **TradingView** (`data_source: tradingview`) and messages through a **Telegram** bot
+(`notify.channel: telegram`; or WhatsApp through CallMeBot, `callmebot`).
 It is **signals only**; you place the trades yourself. `config.cloud.yaml` holds just those changes (`base: config.yaml`
 brings in everything else):
 

@@ -6,9 +6,9 @@ base: config.yaml
 data_source: tradingview  # no MT5 on Linux: prices from TradingView (tradingview: section in config.yaml)
 
 notify:
-  channel: callmebot       # WhatsApp without a browser (CALLMEBOT_APIKEY in .env)
-  send_charts: false
-  callmebot_gap_seconds: 3 # pause between messages
+  channel: telegram        # TELEGRAM_BOT_TOKEN + TELEGRAM_CHAT_ID in .env (or callmebot: WhatsApp, CALLMEBOT_APIKEY)
+  send_charts: true        # telegram: attach the chart images to each signal
+  callmebot_gap_seconds: 3 # callmebot only: pause between messages
 
 execution:
   mode: "off"              # signals only - you place the trades yourself (forced anyway with tradingview)

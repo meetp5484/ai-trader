@@ -148,7 +148,7 @@ def test_cloud_config_extends_the_main_config():
     base = load_config()
     cloud = load_config(main.ROOT / "config.cloud.yaml")
     assert cloud["data_source"] == "tradingview"
-    assert cloud["notify"]["channel"] == "callmebot"
+    assert cloud["notify"]["channel"] == "telegram"
     assert cloud["execution"]["mode"] == "off"
     # Everything else, including your strategies, comes from config.yaml / rules.yaml.
     assert cloud["symbols"] == base["symbols"]
