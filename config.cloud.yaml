@@ -1,0 +1,21 @@
+# Settings for running 24/7 on a cloud server (Oracle Cloud, Linux) - see deploy/ORACLE_SETUP.md.
+# Everything not listed here comes from config.yaml, so your strategies (rules.yaml), symbols and risk
+# settings stay the same. Run it with:  python main.py --config config.cloud.yaml
+base: config.yaml
+
+data_source: tradingview  # no MT5 on Linux: prices from TradingView (tradingview: section in config.yaml)
+
+notify:
+  channel: callmebot       # WhatsApp without a browser (CALLMEBOT_APIKEY in .env)
+  send_charts: false
+  callmebot_gap_seconds: 3 # pause between messages
+
+execution:
+  mode: "off"              # signals only - you place the trades yourself (forced anyway with tradingview)
+
+ai_review:
+  enabled: false           # no Ollama / Claude on the free server
+ai_levels:
+  enabled: false
+trade_manager:
+  use_ai: false

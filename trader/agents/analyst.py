@@ -42,6 +42,7 @@ class Signal:
     strategy: str = ""  # which strategy in rules.yaml gave this signal
     confirm_price: float | None = None  # wait until price breaks this (signal candle's low for SELL, high for BUY)
     confirm_minutes: int = 0  # ... within this many minutes, or there is no trade
+    max_hold_minutes: int | None = None  # time stop from the strategy: close at market after this long
 
     def message(self, footer: str | None = None) -> str:
         if self.action == "alert":
@@ -63,6 +64,8 @@ class Signal:
         if self.ai_review:
             verdict = "agrees" if self.ai_review["agree"] else "disagrees"
             lines += ["", f"🤖 AI review {verdict} ({self.ai_review['confidence']}%): {self.ai_review['comment']}"]
+        if self.max_hold_minutes:
+            lines += ["", f"⏱ Time stop: close at market after {self.max_hold_minutes} min if neither level is hit"]
         lines += ["", f"Candle: {self.candle_time}", footer]
         return "\n".join(lines)
 
@@ -249,6 +252,7 @@ class PatternAnalyst:
                 strategy=strategy.name,
                 confirm_price=(float(entry_df["high" if buy else "low"].iloc[-1]) if strategy.confirm_candles else None),
                 confirm_minutes=strategy.confirm_candles * TIMEFRAME_MINUTES[s["entry_timeframe"]],
+                max_hold_minutes=strategy.max_hold_minutes,
             )
         return None
 

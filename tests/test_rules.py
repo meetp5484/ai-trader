@@ -7,7 +7,7 @@ import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
-from trader.agents.analyst import PatternAnalyst  # noqa: E402
+from trader.agents.analyst import PatternAnalyst, Signal  # noqa: E402
 from trader.bus import MessageBus  # noqa: E402
 from trader.config import load_config  # noqa: E402
 from trader.indicators import strong_candle  # noqa: E402
@@ -88,6 +88,8 @@ def test_bad_rules_are_explained(cfg, change, message):
         ({"levels": {"lot_size": 1}}, "levels can only set"),
         ({"direction": {"timeframe": "H1", "method": "magic"}}, "direction method"),
         ({"colour": "red"}, "unknown setting"),
+        ({"max_hold_minutes": 0}, "max_hold_minutes"),
+        ({"max_hold_minutes": "2h"}, "max_hold_minutes"),
     ],
 )
 def test_bad_strategies_are_explained(cfg, change, message):
@@ -423,3 +425,14 @@ def test_rules_yaml_is_reloaded_while_running(cfg, tmp_path):
     working = [s.name for s in analyst.strategies]
     message = analyst.reload_rules()
     assert message.startswith("⚠️ rules.yaml has a mistake") and [s.name for s in analyst.strategies] == working
+
+
+def test_strategy_time_stop_loads_and_shows_in_the_message(cfg):
+    cfg = copy.deepcopy(cfg)
+    for st in cfg["rules"]["strategies"]:
+        st["enabled"] = True
+    by_name = {st.name: st for st in load_strategies(cfg)}
+    assert by_name["momentum_scalp"].max_hold_minutes == 120
+    assert by_name["trend_pullback"].max_hold_minutes is None  # no time stop unless the strategy sets one
+    signal = Signal("XAUUSD", "BUY", 2650.0, 2645.0, 2655.0, 100, ["test"], "2026-10-21 15:05", max_hold_minutes=90)
+    assert "⏱ Time stop: close at market after 90 min" in signal.message()

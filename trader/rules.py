@@ -245,6 +245,7 @@ class Strategy:
     entry_timeframe: str | None = None  # None = strategy.entry_timeframe in config.yaml
     confirm_candles: int = 0  # >0: enter only if the next N candles break the signal candle's low (SELL) / high (BUY)
     levels: dict = field(default_factory=dict)  # overrides of the stop-loss / target settings in config.yaml
+    max_hold_minutes: int | None = None  # time stop: close the trade at market after this long (None = no limit)
 
     def settings(self, strategy_cfg: dict) -> dict:
         """config.yaml's strategy settings with this strategy's own values on top."""
@@ -263,7 +264,7 @@ class Strategy:
 
 STRATEGY_KEYS = {
     "name", "description", "enabled", "direction", "entry_timeframe", "min_confidence", "cooldown_minutes", "min_triggers",
-    "confirm_candles", "levels", "action", "rules",
+    "confirm_candles", "levels", "action", "rules", "max_hold_minutes",
 }
 
 
@@ -296,6 +297,9 @@ def load_strategies(cfg: dict) -> list[Strategy]:
             raise ValueError(f"{where}: entry_timeframe {item['entry_timeframe']} is not in config.yaml timeframes")
         if direction.get("method", "trend") not in DIRECTION_METHODS:
             raise ValueError(f"{where}: direction method must be one of {DIRECTION_METHODS}")
+        hold = item.get("max_hold_minutes")
+        if hold is not None and (not isinstance(hold, int) or hold <= 0):
+            raise ValueError(f"{where}: max_hold_minutes must be a whole number of minutes above 0")
         if not any(r.trigger for r in rules):
             raise ValueError(f"{where}: at least one enabled rule must have trigger: true")
         if item.get("enabled", True):
@@ -313,6 +317,7 @@ def load_strategies(cfg: dict) -> list[Strategy]:
                     entry_timeframe=item.get("entry_timeframe"),
                     confirm_candles=int(item.get("confirm_candles", 0) or 0),
                     levels=dict(item.get("levels") or {}),
+                    max_hold_minutes=hold,
                 )
             )
     if not strategies:

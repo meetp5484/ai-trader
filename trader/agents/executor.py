@@ -203,6 +203,7 @@ class TradeExecutor:
             "side": signal.side,
             "risk": abs(result.price - signal.sl),
             "breakeven_done": False,
+            "close_by": self.clock() + timedelta(minutes=signal.max_hold_minutes) if signal.max_hold_minutes else None,
         }
         self.bus.publish(
             self.name,
@@ -259,14 +260,19 @@ class TradeExecutor:
         for ticket, info in list(self.tracked.items()):
             position = open_now.get(ticket)
             if position is not None:
-                self._maybe_breakeven(position, info)
+                if info.get("close_by") and self.clock() >= info["close_by"] and not info.get("time_stopped"):
+                    self._time_stop(position, info)
+                else:
+                    self._maybe_breakeven(position, info)
                 continue
             closed = self.broker.closed_trade(ticket)
             if closed is None:
                 continue  # closing deal not in the history yet; try again next tick
             del self.tracked[ticket]
             self.bus.publish(self.name, "position_closed", asdict(closed))
-            if closed.reason == "sl" and closed.profit > 0:
+            if info.get("time_stopped"):
+                icon, label = "⏱", "Time stop: closed at market"
+            elif closed.reason == "sl" and closed.profit > 0:
                 icon, label = "🔒", "Stop-loss hit in profit (profit locked)"
             elif closed.reason == "sl" and info["breakeven_done"]:
                 icon, label = "🔒", "Closed at breakeven"
@@ -301,17 +307,37 @@ class TradeExecutor:
             )
         info["breakeven_done"] = True
 
+    def _time_stop(self, p: Position, info: dict) -> None:
+        """The strategy's max_hold_minutes is up and neither the stop nor the target was hit: close at market."""
+        result = self.broker.close_position(p)
+        if not result.ok:
+            log.warning("Time stop: could not close #%s %s %s: %s", p.ticket, p.side, p.symbol, result.message)
+            if not info.get("time_stop_failed"):
+                info["time_stop_failed"] = True
+                self.notifier.send(f"⚠️ Time stop: could not close {p.side} {p.symbol} #{p.ticket} ({result.message}). "
+                                   "Close it in MT5, the bot keeps trying.")
+            return
+        info["time_stopped"] = True  # the result message comes when the closing deal is recorded
+        log.info("Time stop: closed #%s %s %s at %s", p.ticket, p.side, p.symbol, result.price)
+
     def _adopt_open_positions(self) -> None:
         """After a restart, keep managing the bot's trades that are still open."""
-        opened = {m["payload"]["ticket"]: m["payload"] for m in self.bus.latest("order_opened", 500)}
+        opened = {m["payload"]["ticket"]: m for m in self.bus.latest("order_opened", 500)}
         for p in self.broker.positions():
-            info = opened.get(p.ticket, {})
+            message = opened.get(p.ticket)
+            info = message["payload"] if message else {}
+            hold = (info.get("signal") or {}).get("max_hold_minutes")
+            close_by = None
+            if hold:  # the clock started when the order was placed (bus times are UTC)
+                placed = datetime.fromisoformat(message["created_at"]).astimezone().replace(tzinfo=None)
+                close_by = placed + timedelta(minutes=hold)
             at_entry = p.sl >= p.open_price if p.side == "BUY" else 0 < p.sl <= p.open_price
             self.tracked[p.ticket] = {
                 "symbol": p.symbol,
                 "side": p.side,
                 "risk": info.get("risk") or abs(p.open_price - p.sl),
                 "breakeven_done": at_entry,
+                "close_by": close_by,
             }
         if self.tracked:
             log.info("Managing %d open trade(s) from before the restart", len(self.tracked))

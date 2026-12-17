@@ -126,6 +126,20 @@ signal still goes out with "AI review unavailable".
 
 Logs: `logs\trader.log`. Every snapshot, signal, veto and error: `data\bus.sqlite3`.
 
+### Run 24/7 in the cloud (free)
+
+Your PC can be off: the bot runs on a free Oracle Cloud Linux server with **your same strategies** (rules.yaml),
+prices from **TradingView** (`data_source: tradingview`) and WhatsApp through **CallMeBot** (`notify.channel: callmebot`).
+It is **signals only**; you place the trades yourself. `config.cloud.yaml` holds just those changes (`base: config.yaml`
+brings in everything else):
+
+```bash
+python main.py --config config.cloud.yaml
+```
+
+Step by step: [deploy/ORACLE_SETUP.md](deploy/ORACLE_SETUP.md). TradingView data uses the unofficial `tvdatafeed`
+library (against TradingView's terms), so use a spare TradingView account.
+
 ## How Agent 2 decides
 
 **Switching strategies on and off:** every strategy in `rules.yaml` starts with `enabled: true` or
@@ -142,6 +156,17 @@ send messages. Backtests report every strategy separately; `backtest.py --strate
 `confirm_candles: 1` on a strategy waits for the next candle to break the signal candle's low (SELL) / high
 (BUY) before entering ("⏳ Waiting for confirmation", then "Order placed" or "⌛ not confirmed"); it is off in
 both strategies because it lowered their win rate in the backtest.
+
+`max_hold_minutes: 120` on a strategy is a **time stop**: if neither the stop-loss nor the target is hit within
+that time, the trade is closed at market ("⏱ Time stop: closed at market"). The signal message says so too, for
+trades you place by hand. The backtest uses it as well (other strategies keep `backtest.max_hold_hours`).
+
+**Strategy `momentum_scalp`** (off until backtested) - M5 scalp on **high volume and momentum**, with the trend:
+M15 EMA 50/200 picks the side and H1 must agree, M15 ADX 25+ pointing the trade's way, then a big M5 candle
+(body 60%+ of the candle and 1 ATR+) on **1.5x the average tick volume**, close to the M5 EMA 20 (no chasing),
+in London / New York hours. Stop behind the last 3 M5 candles (at least 1 ATR), target 1:1, time stop 2 hours.
+Best on gold and silver: FundedNext's $5/lot commission eats small EURUSD stops. MT5 has no real traded volume
+for CFDs; `volume_above_avg` uses tick volume (number of price changes), the usual stand-in.
 
 **Strategy `bollinger_m15`** - trade with the trend after a pullback to the Bollinger band (20, 2), on **M15**
 candles. M15 gives the entry, the stop-loss and the target; H1, H4 and M5 only build confidence in the trend.

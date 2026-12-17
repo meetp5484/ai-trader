@@ -10,4 +10,8 @@ pytest>=8.0
 # Official MetaTrader 5 bridge (Windows only)
 MetaTrader5>=5.0.45; sys_platform == "win32"
 # WhatsApp messages through WhatsApp Web in your default browser (notify.channel: whatsapp)
-pyautogui>=0.9.54
+pyautogui>=0.9.54; sys_platform == "win32"
+# Cloud server only (data_source: tradingview): unofficial TradingView downloader + time zones
+tvdatafeed @ git+https://github.com/rongardF/tvdatafeed.git ; sys_platform != "win32"
+websocket-client>=1.6
+tzdata

@@ -109,3 +109,19 @@ def test_backtest_with_confirmation_entries(cfg):
     for t in confirmed:
         assert t.exit_time >= t.signal_time and t.outcome in {"win", "loss", "timeout", "open_at_end"}
         assert abs(abs(t.tp - t.entry) - 2.0 * abs(t.entry - t.sl)) < 0.02  # risk-reward kept from the new entry
+
+
+def test_strategy_time_stop_in_the_backtest(cfg):
+    import copy
+
+    source = DemoSource(now=datetime(2026, 1, 25), history_days=70)
+    frames = {tf: source.history("XAUUSD", tf, datetime(2025, 11, 17), datetime(2026, 1, 25)) for tf in cfg["timeframes"]}
+    timed = copy.deepcopy(cfg)
+    next(s for s in timed["rules"]["strategies"] if s["name"] == "trend_pullback")["max_hold_minutes"] = 30
+    trades = run_backtest("XAUUSD", frames, timed, pd.Timestamp("2026-01-11"), spread=0.3, strategies=["trend_pullback"],
+                          extend_targets=False)
+    assert trades
+    assert any(t.outcome == "timeout" for t in trades)
+    for t in trades:
+        if t.outcome != "open_at_end":
+            assert t.exit_time - t.signal_time <= pd.Timedelta(minutes=30)

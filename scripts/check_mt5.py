@@ -11,7 +11,7 @@ from trader.config import env, load_config  # noqa: E402
 from trader.data import MT5Source  # noqa: E402
 
 cfg = load_config()
-source = MT5Source(env("MT5_LOGIN", required=True), env("MT5_PASSWORD", required=True), env("MT5_SERVER", required=True), env("MT5_PATH"))
+source = MT5Source(env("MT5_LOGIN", required=True), env("MT5_PASSWORD", required=True), env("MT5_SERVER", required=True), env("MT5_PATH"), env("MT5_SYMBOL_SUFFIX", ""))
 try:
     account = source.mt5.account_info()
     mode = {0: "DEMO", 1: "CONTEST", 2: "REAL"}.get(account.trade_mode, "?")

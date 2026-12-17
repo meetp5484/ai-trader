@@ -287,3 +287,42 @@ def test_confirmation_entry_expires_without_a_break(env):
     clock.now += timedelta(minutes=16)
     executor.tick()
     assert "not confirmed" in notifier.last and broker.positions() == [] and not executor.waiting
+
+
+def test_time_stop_closes_a_scalp_that_goes_nowhere(env):
+    cfg, _, broker, bus, notifier, clock, _, _ = env
+    cfg["execution"]["mode"] = "auto"
+    executor = TradeExecutor(broker, bus, notifier, cfg, clock=clock)
+    signal = buy_signal()
+    signal.max_hold_minutes = 60
+    executor.on_signal(signal)
+    clock.now += timedelta(minutes=59)
+    executor.tick()
+    assert len(broker.positions()) == 1  # not yet
+    clock.now += timedelta(minutes=2)
+    executor.tick()  # closes at market
+    executor.tick()  # the closing deal is reported
+    assert broker.positions() == []
+    assert "⏱ Time stop: closed at market" in notifier.last and "Result:" in notifier.last
+
+
+def test_trades_without_a_time_stop_stay_open(env):
+    _, _, broker, _, notifier, clock, _, executor = env
+    executor.on_signal(buy_signal())
+    notifier.replies.append("YES 1")
+    executor.tick()
+    clock.now += timedelta(days=2)
+    executor.tick()
+    assert len(broker.positions()) == 1
+
+
+def test_restart_keeps_the_time_stop(env):
+    cfg, _, broker, bus, notifier, clock, _, _ = env
+    cfg["execution"]["mode"] = "auto"
+    executor = TradeExecutor(broker, bus, notifier, cfg, clock=clock)
+    signal = buy_signal()
+    signal.max_hold_minutes = 60
+    executor.on_signal(signal)
+    restarted = TradeExecutor(broker, bus, notifier, cfg, clock=clock)
+    close_by = restarted.tracked[broker.positions()[0].ticket]["close_by"]
+    assert abs((close_by - datetime.now()) - timedelta(minutes=60)) < timedelta(minutes=1)  # from when it was placed

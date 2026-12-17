@@ -89,6 +89,7 @@ class Trade:
     initial_sl: float = 0.0  # the first stop-loss: 1R is measured from it even after the stop moves
     base_rr: float = 0.0  # the first target, in R
     extensions: int = 0  # how many times the target was pushed further
+    max_hold: pd.Timedelta | None = None  # the strategy's time stop (None = backtest.max_hold_hours)
 
     @property
     def risk(self) -> float:
@@ -187,6 +188,7 @@ def run_backtest(
             fill=entry + (spread_now if signal.side == "BUY" else 0.0),
             initial_sl=sl,
             base_rr=abs(tp - entry) / abs(entry - sl) if entry != sl else 0.0,
+            max_hold=pd.Timedelta(minutes=signal.max_hold_minutes) if signal.max_hold_minutes else None,
         )
         if trade.risk <= 0:
             return None
@@ -200,7 +202,7 @@ def run_backtest(
         now = closes[i]
         for trade in list(open_trades):
             hit = check_exit(trade.side, trade.sl, trade.tp, o[i], h[i], l[i], spreads[i])
-            if hit is None and now - trade.signal_time >= max_hold:
+            if hit is None and now - trade.signal_time >= (trade.max_hold or max_hold):
                 hit = (c[i] + (spreads[i] if trade.side == "SELL" else 0.0), "timeout")
             if hit:
                 trade.close(now, *hit)

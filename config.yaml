@@ -3,11 +3,23 @@
 # Where prices come from:
 #   demo = fake random candles, so you can test everything without MT5
 #   mt5  = real candles from your MetaTrader 5 terminal (login details in .env)
+#   tradingview = candles from TradingView (for the cloud; signals only, see deploy/ORACLE_SETUP.md)
 data_source: mt5
 #, EURGBP, EURCAD, AUDUSD, AUDCAD, GBPAUD, GBPUSD,GBPCAD, USDCHF,USDCAD, NZDUSD, NZDCAD,  EURCHF
-symbols: [XAUUSD, XAGUSD, EURUSD]  # US30: prices only on MetaQuotes-Demo, the broker disables trading it
+symbols: [XAUUSD, XAGUSD,EURUSD,AUDUSD,USDCAD]  # US30: prices only on MetaQuotes-Demo, the broker disables trading it
 timeframes: [M5, M15, H1, H4]
 candles: 200              # how many closed candles to load per timeframe
+
+tradingview:              # only used when data_source: tradingview (TV_USERNAME / TV_PASSWORD in .env)
+  exchange: OANDA         # TradingView feed for symbols not listed below
+  symbols:                # your symbol -> TradingView name
+    XAUUSD: OANDA:XAUUSD
+    XAGUSD: OANDA:XAGUSD
+    EURUSD: OANDA:EURUSD
+    AUDUSD: OANDA:AUDUSD
+    USDCAD: OANDA:USDCAD
+  server_timezone: NY+7   # candle times like your MT5 broker (UTC+2 winter / UTC+3 summer); or e.g. UTC
+  idle_retry_minutes: 30  # market closed (weekend): ask TradingView only this often
 
 charts:
   dir: charts
@@ -83,7 +95,7 @@ target_extension:         # near the target and the move is still strong: push t
 
 notify:
   channel: whatsapp        # console | whatsapp | telegram
-  send_charts: false       # telegram only: attach the 3 chart images to each signal
+  send_charts: true       # telegram only: attach the 3 chart images to each signal
   whatsapp_wait_seconds: 20  # whatsapp only: time for WhatsApp Web to load the chat before pressing Enter
 
 execution:                # Agent 3
@@ -98,11 +110,11 @@ execution:                # Agent 3
   paper_balance: 10000    # starting balance for pretend trading when data_source is demo
 
 risk:                     # Risk Manager - checked before asking you AND again before sending the order
-  risk_per_trade_pct: 1.0 # lot size is set so hitting the stop-loss loses 1% of the balance
-  max_open_trades: 3
+  risk_per_trade_pct: 2.0 # lot size is set so hitting the stop-loss loses 2% of the balance
+  max_open_trades: 5
   max_trades_per_symbol: 1  # counts only the bot's own trades
   one_trade_per_symbol: false  # true = no new trade on a pair while ANY trade runs on it, including ones you opened yourself
-  max_trades_per_day: 3
+  max_trades_per_day: 10
   max_daily_loss_pct: 5.0 # stop opening trades for the day once down 5% (closed + open trades)
   max_spread_of_sl: 0.2   # skip if the spread is more than 20% of the stop-loss distance
 

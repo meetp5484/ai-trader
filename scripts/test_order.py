@@ -17,9 +17,9 @@ from trader.indicators import atr  # noqa: E402
 
 cfg = load_config()
 symbol = sys.argv[1] if len(sys.argv) > 1 else cfg["symbols"][0]
-source = MT5Source(env("MT5_LOGIN", required=True), env("MT5_PASSWORD", required=True), env("MT5_SERVER", required=True), env("MT5_PATH"))
+source = MT5Source(env("MT5_LOGIN", required=True), env("MT5_PASSWORD", required=True), env("MT5_SERVER", required=True), env("MT5_PATH"), env("MT5_SYMBOL_SUFFIX", ""))
 try:
-    broker = MT5Broker(source.mt5, cfg["execution"]["magic"], cfg["execution"]["deviation_points"])
+    broker = MT5Broker(source.mt5, cfg["execution"]["magic"], cfg["execution"]["deviation_points"], source.symbol_suffix)
     account = broker.account()
     if not account.demo:
         sys.exit(f"Account {account.login} is NOT a demo account. This test only runs on demo.")

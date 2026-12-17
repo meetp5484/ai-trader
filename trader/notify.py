@@ -1,4 +1,4 @@
-"""Sends updates to your phone and reads your replies: WhatsApp (via WhatsApp Web), Telegram, or the console.
+"""Sends updates to your phone and reads your replies: WhatsApp (via WhatsApp Web or CallMeBot), Telegram, or the console.
 
 send(text, images) - send a message
 inbox()            - new messages from you since the last call (used for YES/NO approvals and commands)
@@ -275,12 +275,118 @@ class TelegramNotifier:
         ]
 
 
+class CallMeBotNotifier:
+    """WhatsApp through CallMeBot (https://www.callmebot.com) - a free web API, no browser or screen needed,
+    so it works on a cloud server. It only sends to your own number (get the API key by sending
+    "I allow callmebot to send me messages" to their WhatsApp number).
+
+    Text only, send-only: messages go out one by one on a background thread, a few seconds apart, and long
+    ones are split into parts. Replies can't be read, so use it with execution.mode: off (signals only)."""
+
+    URL = "https://api.callmebot.com/whatsapp.php"
+    MAX_CHARS = 1000  # per part; the text travels in the URL
+
+    def __init__(self, phone: str, apikey: str, gap_seconds: float = 3, retries: int = 3, retry_delay: float = 15,
+                 http_get=None, sleep=time.sleep):
+        phone = phone.strip()
+        if not phone.startswith("+"):
+            raise ValueError(f"The WhatsApp number must start with + and the country code (e.g. +919876543210), got {phone!r}")
+        self.phone = phone
+        self._apikey = apikey
+        self.gap_seconds = gap_seconds
+        self.retries = retries
+        self.retry_delay = retry_delay
+        self._get = http_get or requests.get
+        self._sleep = sleep
+        self.console = ConsoleNotifier()
+        self._outbox: deque[str] = deque()
+        self._lock = threading.Lock()
+        self._worker: threading.Thread | None = None
+
+    def send(self, text: str, images: list[str] | None = None) -> None:
+        self.console.send(text, images)  # also in the log / console
+        with self._lock:
+            self._outbox.extend(self.split(text))
+            if self._worker is None:
+                self._worker = threading.Thread(target=self._send_all, name="callmebot")
+                self._worker.start()
+
+    def inbox(self) -> list[str]:
+        return []  # CallMeBot can't read your replies
+
+    def wait(self) -> None:
+        worker = self._worker
+        if worker is not None:
+            worker.join()
+
+    def close(self) -> None:
+        self.wait()
+
+    @classmethod
+    def split(cls, text: str) -> list[str]:
+        """Split a long message at line breaks into parts of at most MAX_CHARS, numbered (1/2) (2/2)."""
+        if len(text) <= cls.MAX_CHARS:
+            return [text]
+        parts, current = [], ""
+        for line in text.splitlines(keepends=True):
+            while len(line) > cls.MAX_CHARS - 10:  # one very long line
+                if current:
+                    parts.append(current)
+                    current = ""
+                parts.append(line[: cls.MAX_CHARS - 10])
+                line = line[cls.MAX_CHARS - 10:]
+            if len(current) + len(line) > cls.MAX_CHARS - 10:
+                parts.append(current)
+                current = ""
+            current += line
+        if current:
+            parts.append(current)
+        return [f"({i}/{len(parts)}) {part.rstrip()}" for i, part in enumerate(parts, 1)]
+
+    def _send_all(self) -> None:
+        first = True
+        while True:
+            with self._lock:
+                if not self._outbox:
+                    self._worker = None
+                    return
+                text = self._outbox.popleft()
+            if not first:
+                self._sleep(self.gap_seconds)  # CallMeBot refuses messages sent too fast
+            first = False
+            self._send_one(text)
+
+    def _send_one(self, text: str) -> None:
+        params = {"phone": self.phone, "text": text, "apikey": self._apikey}
+        for attempt in range(1, self.retries + 1):
+            try:
+                resp = self._get(self.URL, params=params, timeout=30)
+                body = (resp.text or "")[:200]
+                if resp.status_code < 400 and "error" not in body.lower():
+                    return
+                problem = f"HTTP {resp.status_code}: {self._mask(body)}"
+            except Exception as e:
+                problem = self._mask(str(e))
+            log.warning("CallMeBot send failed (attempt %d of %d): %s", attempt, self.retries, problem)
+            if attempt < self.retries:
+                self._sleep(self.retry_delay)
+        log.error("Gave up sending WhatsApp message: %s", text.splitlines()[0] if text else "")
+
+    def _mask(self, text: str) -> str:
+        """Never log the API key (it can appear in error texts that include the URL)."""
+        return text.replace(self._apikey, "***") if self._apikey else text
+
+
 def make_notifier(cfg: dict):
     channel = cfg["notify"]["channel"]
     if channel == "whatsapp":
         return WhatsAppNotifier(env("WHATSAPP_TO", required=True), cfg["notify"].get("whatsapp_wait_seconds", 15))
     if channel == "telegram":
         return TelegramNotifier(env("TELEGRAM_BOT_TOKEN", required=True), env("TELEGRAM_CHAT_ID", required=True))
+    if channel == "callmebot":
+        phone = env("CALLMEBOT_PHONE") or env("WHATSAPP_TO", required=True)
+        return CallMeBotNotifier(phone, env("CALLMEBOT_APIKEY", required=True),
+                                 cfg["notify"].get("callmebot_gap_seconds", 3))
     if channel == "console":
         return ConsoleNotifier()
-    raise ValueError(f"Unknown notify.channel {channel!r} (use console, whatsapp or telegram)")
+    raise ValueError(f"Unknown notify.channel {channel!r} (use console, whatsapp, callmebot or telegram)")

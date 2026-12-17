@@ -74,12 +74,22 @@ class MT5Broker:
 
     Every order is tagged with `magic`, and only positions with that tag are managed,
     so the bot never touches trades you open by hand.
+    Symbols are given without the broker's `symbol_suffix` (e.g. XAUUSD for XAUUSDm); it is added here.
     """
 
-    def __init__(self, mt5, magic: int, deviation_points: int = 20):
+    def __init__(self, mt5, magic: int, deviation_points: int = 20, symbol_suffix: str = ""):
         self.mt5 = mt5
         self.magic = magic
         self.deviation = deviation_points
+        self.suffix = symbol_suffix or ""
+
+    def _name(self, symbol: str) -> str:
+        """The symbol's name at the broker."""
+        return symbol + self.suffix
+
+    def _plain(self, name: str) -> str:
+        """The broker's symbol name without the suffix, as used in config.yaml."""
+        return name[: -len(self.suffix)] if self.suffix and name.endswith(self.suffix) else name
 
     def account(self) -> Account:
         a = self.mt5.account_info()
@@ -88,7 +98,7 @@ class MT5Broker:
         return Account(a.login, a.balance, a.equity, a.currency, a.trade_mode == self.mt5.ACCOUNT_TRADE_MODE_DEMO)
 
     def tick(self, symbol: str) -> Tick:
-        t = self.mt5.symbol_info_tick(symbol)
+        t = self.mt5.symbol_info_tick(self._name(symbol))
         if t is None:
             raise RuntimeError(f"No price for {symbol}: {self.mt5.last_error()}")
         return Tick(t.bid, t.ask)
@@ -103,7 +113,7 @@ class MT5Broker:
     def loss_per_lot(self, symbol: str, side: str, price: float, sl: float) -> float:
         """Money lost on 1.0 lot if the stop-loss is hit (MT5 handles contract size and currency conversion)."""
         order_type = self.mt5.ORDER_TYPE_BUY if side == "BUY" else self.mt5.ORDER_TYPE_SELL
-        profit = self.mt5.order_calc_profit(order_type, symbol, 1.0, price, sl)
+        profit = self.mt5.order_calc_profit(order_type, self._name(symbol), 1.0, price, sl)
         if profit is None:
             raise RuntimeError(f"Could not calculate risk for {symbol}: {self.mt5.last_error()}")
         return abs(profit)
@@ -113,7 +123,7 @@ class MT5Broker:
         return [
             Position(
                 p.ticket,
-                p.symbol,
+                self._plain(p.symbol),
                 "BUY" if p.type == mt5.POSITION_TYPE_BUY else "SELL",
                 p.volume,
                 p.price_open,
@@ -128,7 +138,7 @@ class MT5Broker:
 
     def open_trades_on(self, symbol: str) -> int:
         """All open trades on this symbol, including ones you opened yourself (any magic number)."""
-        return len(self.mt5.positions_get(symbol=symbol) or [])
+        return len(self.mt5.positions_get(symbol=self._name(symbol)) or [])
 
     def market_order(self, symbol: str, side: str, volume: float, sl: float, tp: float, comment: str = "") -> OrderResult:
         mt5 = self.mt5
@@ -136,7 +146,7 @@ class MT5Broker:
         return self._send(
             {
                 "action": mt5.TRADE_ACTION_DEAL,
-                "symbol": symbol,
+                "symbol": self._name(symbol),
                 "volume": float(volume),
                 "type": mt5.ORDER_TYPE_BUY if side == "BUY" else mt5.ORDER_TYPE_SELL,
                 "price": tick.ask if side == "BUY" else tick.bid,
@@ -160,7 +170,7 @@ class MT5Broker:
             {
                 "action": mt5.TRADE_ACTION_SLTP,
                 "position": position.ticket,
-                "symbol": position.symbol,
+                "symbol": self._name(position.symbol),
                 "sl": float(sl),
                 "tp": float(tp),
                 "magic": self.magic,
@@ -174,7 +184,7 @@ class MT5Broker:
             {
                 "action": mt5.TRADE_ACTION_DEAL,
                 "position": position.ticket,
-                "symbol": position.symbol,
+                "symbol": self._name(position.symbol),
                 "volume": float(position.volume),
                 "type": mt5.ORDER_TYPE_SELL if position.side == "BUY" else mt5.ORDER_TYPE_BUY,
                 "price": tick.bid if position.side == "BUY" else tick.ask,
@@ -204,7 +214,7 @@ class MT5Broker:
         }
         return ClosedTrade(
             ticket,
-            entry.symbol,
+            self._plain(entry.symbol),
             "BUY" if entry.type == mt5.DEAL_TYPE_BUY else "SELL",
             entry.volume,
             exits[-1].price,
@@ -218,9 +228,9 @@ class MT5Broker:
         return sum(d.profit + d.commission + d.swap for d in deals if d.magic == self.magic)
 
     def _info(self, symbol: str):
-        info = self.mt5.symbol_info(symbol)
+        info = self.mt5.symbol_info(self._name(symbol))
         if info is None:
-            raise RuntimeError(f"Symbol {symbol} not found: {self.mt5.last_error()}")
+            raise RuntimeError(f"Symbol {self._name(symbol)} not found: {self.mt5.last_error()}")
         return info
 
     def _filling(self, symbol: str) -> int:

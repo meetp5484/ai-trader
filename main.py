@@ -16,7 +16,7 @@ from trader.agents.risk import RiskManager
 from trader.broker import MT5Broker, PaperBroker
 from trader.bus import MessageBus
 from trader.config import ROOT, env, load_config
-from trader.data import DemoSource, MT5Source
+from trader.data import DemoSource, MT5Source, TradingViewSource
 from trader.notify import make_notifier
 
 log = logging.getLogger("main")
@@ -38,16 +38,42 @@ def make_source(cfg: dict):
             env("MT5_PASSWORD", required=True),
             env("MT5_SERVER", required=True),
             env("MT5_PATH"),
+            env("MT5_SYMBOL_SUFFIX", ""),
+        )
+    if cfg["data_source"] == "tradingview":
+        tv = cfg.get("tradingview", {})
+        return TradingViewSource(
+            env("TV_USERNAME"),
+            env("TV_PASSWORD"),
+            symbols=tv.get("symbols"),
+            exchange=tv.get("exchange", "OANDA"),
+            server_timezone=tv.get("server_timezone", "NY+7"),
+            idle_retry_minutes=tv.get("idle_retry_minutes", 30),
         )
     if cfg["data_source"] == "demo":
         return DemoSource()
-    raise ValueError(f"Unknown data_source {cfg['data_source']!r} (use demo or mt5)")
+    raise ValueError(f"Unknown data_source {cfg['data_source']!r} (use demo, mt5 or tradingview)")
+
+
+def execution_mode(cfg: dict, once: bool = False) -> str:
+    """off / approval / auto. Without MT5 there is no account to trade on, so TradingView data means signals only."""
+    mode = cfg["execution"]["mode"]
+    if mode is False or once:
+        mode = "off"  # YAML reads a bare `off` as False
+    mode = str(mode).strip().lower()
+    if mode not in ("off", "approval", "auto"):
+        raise SystemExit(f"execution.mode must be off, approval or auto, got {cfg['execution']['mode']!r}")
+    if cfg["data_source"] == "tradingview" and mode != "off":
+        log.warning("data_source: tradingview can't place orders - running signals only (execution.mode: off)")
+        mode = "off"
+    cfg["execution"]["mode"] = mode
+    return mode
 
 
 def make_broker(cfg: dict, source):
     ex = cfg["execution"]
     if isinstance(source, MT5Source):
-        return MT5Broker(source.mt5, ex["magic"], ex["deviation_points"])
+        return MT5Broker(source.mt5, ex["magic"], ex["deviation_points"], source.symbol_suffix)
     return PaperBroker(
         lambda symbol: source.candles(symbol, "M5", 1)["close"].iloc[-1],
         balance=ex["paper_balance"],
@@ -132,7 +158,7 @@ def main() -> None:
     observer = MarketObserver(source, bus, cfg, ROOT)
     analyst = PatternAnalyst(bus, cfg, reviewer=make_reviewer(cfg), ai_levels=make_ai_levels(cfg))
     notifier = make_notifier(cfg)
-    mode = "off" if args.once else cfg["execution"]["mode"]
+    mode = execution_mode(cfg, args.once)
 
     executor = None
     manager = None

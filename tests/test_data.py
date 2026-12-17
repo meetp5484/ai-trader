@@ -62,5 +62,22 @@ def test_clear_error_when_mt5_is_closed(source):
 
 def test_unknown_symbol_still_suggests_suffix(source):
     src, _ = source()
-    with pytest.raises(RuntimeError, match="suffix like XAGUSDm"):
+    with pytest.raises(RuntimeError, match="MT5_SYMBOL_SUFFIX=m"):
         src._select("XAGUSD")
+
+
+def test_symbol_suffix_is_added(monkeypatch):
+    fake = FakeMT5()
+    fake.symbols = {"XAUUSDm"}
+    monkeypatch.setitem(sys.modules, "MetaTrader5", fake)
+    src = MT5Source("1", "pw", "Demo", symbol_suffix="m")
+    assert src._select("XAUUSD") == "XAUUSDm"
+
+
+def test_broker_adds_and_strips_suffix():
+    from trader.broker import MT5Broker
+
+    broker = MT5Broker(object(), magic=1, symbol_suffix="m")
+    assert broker._name("XAUUSD") == "XAUUSDm"
+    assert broker._plain("XAUUSDm") == "XAUUSD"
+    assert MT5Broker(object(), magic=1)._plain("XAUUSDm") == "XAUUSDm"

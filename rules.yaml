@@ -16,6 +16,8 @@
 #   levels            this strategy's own stop-loss / target settings: swing_lookback, sl_atr_buffer,
 #                     min_sl_atr, risk_reward (default: config.yaml)
 #   action            signal (default) | alert = this strategy only sends messages, no orders
+#   max_hold_minutes  time stop: close the trade at market after this many minutes if neither the stop nor
+#                     the target was hit (default: backtest.max_hold_hours in the backtest, no limit live)
 #   rules             the checks below, in order
 #
 # A rule runs one check on one timeframe, always in the direction picked by the strategy:
@@ -225,3 +227,62 @@ strategies:
         trigger: true
         points: 60
         params: {period: 2, sell_above: 90, buy_below: 10}
+
+  # ---------------------------------------------------------------------------------------------
+  - name: momentum_scalp
+    enabled: true             # NEW - backtest first: python backtest.py --strategy momentum_scalp --days 180
+    description: >
+      M5 scalp on high volume and momentum, with the trend. M15 EMA 50 vs EMA 200 picks the side and H1 must agree.
+      M15 must be trending (ADX 25+, +DI/-DI the trade's way). Entry: a big M5 candle (body 60%+ of the candle and
+      1 ATR+) on 1.5x the average tick volume, not too far from the M5 EMA 20 (no chasing), in London / New York
+      hours. Stop behind the last 3 M5 candles (at least 1 ATR), target 1 x the stop, closed after 2 hours.
+      Best on XAUUSD / XAGUSD: FundedNext's $5/lot commission makes EUR pairs costly for small stops.
+    entry_timeframe: M5
+    direction:
+      timeframe: M15
+      method: ema_alignment     # M15 EMA 50 vs EMA 200
+      points: 40
+    min_confidence: 90
+    cooldown_minutes: 30        # at most one scalp per pair and side every 30 minutes
+    max_hold_minutes: 120       # time stop: a scalp that goes nowhere is closed at market after 2 hours
+    levels:
+      swing_lookback: 3         # stop beyond the last 3 M5 candles ...
+      sl_atr_buffer: 0.2        # ... plus 0.2 x M5 ATR
+      min_sl_atr: 1.0           # at least 1 ATR away (smaller stops are eaten by spread + commission)
+      risk_reward: 1.0          # target = 1 x the stop
+    rules:
+      - name: m5_session        # London / New York overlap only (15:00-20:00 server time)
+        timeframe: M5
+        check: session
+        required: true
+        params: {start: 15, end: 20}
+
+      - name: h1_flow           # the bigger trend agrees
+        timeframe: H1
+        check: ema_alignment
+        required: true
+
+      - name: m15_momentum      # M15 really trending the trade's way
+        timeframe: M15
+        check: adx_min
+        required: true
+        params: {min: 25, align: true}
+
+      - name: m5_not_chasing    # close at most 1.5 ATR from the M5 EMA 20
+        timeframe: M5
+        check: not_extended
+        required: true
+        params: {period: 20, max_atr: 1.5}
+
+      - name: m5_high_volume    # the entry candle traded 1.5x the average tick volume of the last 20 candles
+        timeframe: M5
+        check: volume_above_avg
+        required: true
+        params: {factor: 1.5, lookback: 20}
+
+      - name: m5_momentum_candle  # entry: big candle in the trade's direction
+        timeframe: M5
+        check: momentum_candle
+        trigger: true
+        points: 60
+        params: {min_body_pct: 60, min_body_atr: 1.0}

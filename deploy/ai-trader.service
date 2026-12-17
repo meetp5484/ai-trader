@@ -1,0 +1,20 @@
+# systemd service: runs AI Trader 24/7 on the cloud server, starts at boot, restarts after a crash.
+# setup_oracle.sh fills in USER and DIR and installs it as /etc/systemd/system/ai-trader.service.
+[Unit]
+Description=AI Trader (signals, TradingView prices, WhatsApp via CallMeBot)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=__USER__
+WorkingDirectory=__DIR__
+ExecStart=__DIR__/.venv/bin/python main.py --config config.cloud.yaml
+Restart=always
+RestartSec=60
+Environment=PYTHONUNBUFFERED=1
+Environment=TZ=UTC
+StandardInput=null
+
+[Install]
+WantedBy=multi-user.target
