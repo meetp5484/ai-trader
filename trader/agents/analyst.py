@@ -20,7 +20,7 @@ from ..bus import MessageBus
 from ..config import ROOT
 from ..data import TIMEFRAME_MINUTES
 from ..indicators import atr, ema
-from ..rules import Strategy, load_strategies
+from ..rules import Strategy, clock_minutes, load_strategies
 
 log = logging.getLogger("analyst")
 
@@ -43,6 +43,7 @@ class Signal:
     confirm_price: float | None = None  # wait until price breaks this (signal candle's low for SELL, high for BUY)
     confirm_minutes: int = 0  # ... within this many minutes, or there is no trade
     max_hold_minutes: int | None = None  # time stop from the strategy: close at market after this long
+    close_at: str | None = None  # the strategy closes the trade at this server time (sets max_hold_minutes)
 
     def message(self, footer: str | None = None) -> str:
         if self.action == "alert":
@@ -55,8 +56,8 @@ class Signal:
             title,
             *([f"Strategy: {self.strategy}"] if self.strategy else []),
             f"Entry: {self.entry}",
-            f"Stop-loss: {self.sl}",
-            f"Target: {self.tp}",
+            f"Stop-loss: {self.sl}  ({distance(self.symbol, self.entry, self.sl)} risk)",
+            f"Target: {self.tp}  ({distance(self.symbol, self.entry, self.tp)} reward{reward_ratio(self.entry, self.sl, self.tp)})",
             "",
             "Why:",
             *[f"• {r}" for r in self.reasons],
@@ -64,7 +65,9 @@ class Signal:
         if self.ai_review:
             verdict = "agrees" if self.ai_review["agree"] else "disagrees"
             lines += ["", f"🤖 AI review {verdict} ({self.ai_review['confidence']}%): {self.ai_review['comment']}"]
-        if self.max_hold_minutes:
+        if self.close_at and self.max_hold_minutes:
+            lines += ["", f"⏱ Time stop: close at market at {self.close_at} server time (in {self.max_hold_minutes} min) if neither level is hit"]
+        elif self.max_hold_minutes:
             lines += ["", f"⏱ Time stop: close at market after {self.max_hold_minutes} min if neither level is hit"]
         lines += ["", f"Candle: {self.candle_time}", footer]
         return "\n".join(lines)
@@ -77,6 +80,32 @@ def confirmed_levels(signal: Signal, price: float) -> tuple[float, float, float]
     tp = price + rr * risk if signal.side == "BUY" else price - rr * risk
     digits = price_digits(price)
     return round(price, digits), signal.sl, round(tp, digits)
+
+
+METALS = ("XAU", "XAG", "XPT", "XPD")
+
+
+def pip_size(symbol: str) -> float | None:
+    """Pip of a forex pair: 0.01 for JPY pairs, else 0.0001. None for metals and anything else (no common pip)."""
+    name = symbol.upper()
+    if len(name) < 6 or not name[:6].isalpha() or name.startswith(METALS):
+        return None
+    return 0.01 if "JPY" in name[:6] else 0.0001
+
+
+def distance(symbol: str, entry: float, level: float) -> str:
+    """How far a level is from the entry: "32.5 pips" for forex, "$42.96" for gold/silver (price units otherwise)."""
+    gap = abs(level - entry)
+    size = pip_size(symbol)
+    if size:
+        return f"{gap / size:.1f} pips"
+    return f"${gap:,.2f}" if symbol.upper()[3:6] == "USD" else f"{gap:.{price_digits(entry)}f}"
+
+
+def reward_ratio(entry: float, sl: float, tp: float) -> str:
+    """", 1:2.0" - the target's distance in units of the stop's distance (empty if the stop is at the entry)."""
+    risk = abs(entry - sl)
+    return f", 1:{abs(tp - entry) / risk:.1f}" if risk else ""
 
 
 def price_digits(price: float) -> int:
@@ -177,6 +206,8 @@ class PatternAnalyst:
         for strategy in self.strategies:
             if strategies and strategy.name not in strategies:
                 continue
+            if strategy.symbols is not None and symbol not in strategy.symbols:
+                continue
             signal = self._evaluate(strategy, symbol, get, trend_of)
             if signal is not None:
                 found.append(signal)
@@ -188,6 +219,12 @@ class PatternAnalyst:
 
         # 1. Direction from the higher timeframe
         tf = strategy.direction_timeframe
+        if strategy.direction_method == "none":  # no trend filter: look for a BUY setup, then a SELL setup
+            for buy in (True, False):
+                found = self._score_side(strategy, symbol, get, s, buy, [f"no trend filter ({'BUY' if buy else 'SELL'} setup)"])
+                if found is not None:
+                    return found
+            return None
         if strategy.direction_method == "ema_alignment":  # trend flow: stays put through normal pullbacks
             close = get(tf)["close"]
             direction = "up" if ema(close, s["ema_fast"]).iloc[-1] > ema(close, s["ema_slow"]).iloc[-1] else "down"
@@ -198,9 +235,13 @@ class PatternAnalyst:
         if direction == "range":
             return None
         buy = direction == "up"
+        reasons = [f"{tf} {label} is {direction} (EMA {s['ema_fast']} {'>' if buy else '<'} EMA {s['ema_slow']})"]
+        return self._score_side(strategy, symbol, get, s, buy, reasons)
+
+    def _score_side(self, strategy: Strategy, symbol: str, get, s: dict, buy: bool, reasons: list) -> Signal | None:
+        """Score one side (BUY or SELL) of a strategy: required rules, points, triggers, levels."""
         side = "BUY" if buy else "SELL"
         score = strategy.direction_points
-        reasons = [f"{tf} {label} is {direction} (EMA {s['ema_fast']} {'>' if buy else '<'} EMA {s['ema_slow']})"]
 
         # 2. Setup rules add or remove points (required ones must pass); 3. trigger rules are collected by action
         fired: dict[str, list] = {"signal": [], "alert": []}
@@ -226,6 +267,13 @@ class PatternAnalyst:
                 continue
             entry_df = get(s["entry_timeframe"])
             candle_time = entry_df.index[-1]
+            hold = strategy.max_hold_minutes
+            if strategy.close_at:  # minutes from this candle's close to today's close_at
+                closed = candle_time + pd.Timedelta(minutes=TIMEFRAME_MINUTES[s["entry_timeframe"]])
+                until = int((candle_time.normalize() + pd.Timedelta(minutes=clock_minutes(strategy.close_at)) - closed).total_seconds() // 60)
+                if until <= 0:
+                    return None  # too late in the day for this strategy
+                hold = min(hold, until) if hold else until
             if self._cooling_down((strategy.name, symbol, side, action), candle_time, s["cooldown_minutes"]):
                 return None
             entry, sl, tp = self.levels(entry_df, buy, s)
@@ -252,7 +300,8 @@ class PatternAnalyst:
                 strategy=strategy.name,
                 confirm_price=(float(entry_df["high" if buy else "low"].iloc[-1]) if strategy.confirm_candles else None),
                 confirm_minutes=strategy.confirm_candles * TIMEFRAME_MINUTES[s["entry_timeframe"]],
-                max_hold_minutes=strategy.max_hold_minutes,
+                max_hold_minutes=hold,
+                close_at=strategy.close_at,
             )
         return None
 
@@ -268,6 +317,12 @@ class PatternAnalyst:
         """Entry at the last close, SL behind the recent swing (at least min_sl_atr away), TP at risk x RR."""
         s = settings or self.cfg["strategy"]
         entry = float(df["close"].iloc[-1])
+        if s.get("sl_percent"):  # fixed stop: a % of the entry price
+            risk = entry * s["sl_percent"] / 100
+            sl = entry - risk if buy else entry + risk
+            tp = entry + risk * s["risk_reward"] if buy else entry - risk * s["risk_reward"]
+            digits = price_digits(entry)
+            return round(entry, digits), round(sl, digits), round(tp, digits)
         a = float(atr(df, s["atr_period"]).iloc[-1])
         recent = df.tail(s["swing_lookback"])
         if buy:

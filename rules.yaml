@@ -286,3 +286,30 @@ strategies:
         trigger: true
         points: 60
         params: {min_body_pct: 60, min_body_atr: 1.0}
+
+  - name: gold_range_breakout
+    enabled: true             # René Balke's gold time-range breakout (YouTube "GOLD BREAKOUT"); backtest 270 days: +29R, PF 1.85, DD 3.8R
+    description: >
+      XAUUSD M5. Mark today's high and low from 03:05 to 06:05 server time (the quiet Asian hours). The first M5
+      candle that closes above the high is a BUY, the first that closes below the low is a SELL (one of each per
+      day at most), only until 15:00. Stop 1% of price, no real target (10R), and the trade is closed at market
+      at 18:55 server time. Days whose range is already wider than 1% are skipped. Meant for gold only.
+    symbols: [XAUUSD]         # gold only (on EURUSD it lost slightly, on silver the range is usually too wide)
+    entry_timeframe: M5
+    direction:
+      timeframe: M5
+      method: none              # no trend filter: a break of either side counts
+      points: 40
+    min_confidence: 90
+    cooldown_minutes: 60
+    close_at: "18:55"           # server time: close whatever is still open
+    levels:
+      sl_percent: 1.0           # stop-loss 1% of the entry price
+      risk_reward: 10           # target 10 x the stop = effectively no target (the 18:55 close ends the trade)
+    rules:
+      - name: m5_range_break    # first close beyond today's 03:05-06:05 range
+        timeframe: M5
+        check: session_range_breakout
+        trigger: true
+        points: 60
+        params: {start: "03:05", end: "06:05", last_entry: "15:00"}

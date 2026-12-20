@@ -436,3 +436,37 @@ def test_strategy_time_stop_loads_and_shows_in_the_message(cfg):
     assert by_name["trend_pullback"].max_hold_minutes is None  # no time stop unless the strategy sets one
     signal = Signal("XAUUSD", "BUY", 2650.0, 2645.0, 2655.0, 100, ["test"], "2026-10-21 15:05", max_hold_minutes=90)
     assert "⏱ Time stop: close at market after 90 min" in signal.message()
+
+
+def test_direction_none_checks_both_sides(cfg):
+    """method: none ignores the trend: here H1 is up, but a bearish engulfing candle still gives a SELL."""
+    def strategy(method):
+        return [{"name": "rev", "direction": {"timeframe": "H1", "points": 40, "method": method},
+                 "rules": [{"name": "eng", "timeframe": "M5", "check": "engulfing", "trigger": True, "points": 20}]}]
+
+    bearish = [(100 + i, 101 + i, 99.5 + i, 100.8 + i) for i in range(58)]
+    bearish += [(159.6, 162.5, 159.4, 162.3), (162.5, 162.7, 158.9, 159.0)]
+
+    def with_bearish_m5(method):
+        a = analyst_with(cfg, None, strategy(method))
+        stub = StubObserver()
+        stub.frames["M5"] = candles(bearish)
+        a.bus = MessageBus(":memory:")
+        a.bus.register(stub)
+        return a
+
+    assert with_bearish_m5("trend").analyse("XAUUSD") is None
+    signal = with_bearish_m5("none").analyse("XAUUSD")
+    assert signal is not None and signal.side == "SELL" and "no trend filter (SELL setup)" in signal.reasons[0]
+
+
+def test_message_shows_stop_and_target_distance():
+    from trader.agents.analyst import Signal, distance, pip_size
+
+    sell = Signal(symbol="AUDUSD", side="SELL", entry=0.63773, sl=0.64098, tp=0.63122, confidence=80, reasons=["x"], candle_time="t")
+    text = sell.message()
+    assert "Stop-loss: 0.64098  (32.5 pips risk)" in text
+    assert "Target: 0.63122  (65.1 pips reward, 1:2.0)" in text
+    assert pip_size("USDJPY") == 0.01 and pip_size("EURUSDm") == 0.0001 and pip_size("XAUUSD") is None
+    assert distance("USDJPY", 150.25, 149.9) == "35.0 pips"
+    assert distance("XAUUSD", 4295.20, 4252.24) == "$42.96"

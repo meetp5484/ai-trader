@@ -189,6 +189,45 @@ def rsi_reversal(df: pd.DataFrame, buy: bool, p: dict, s: dict):
     return ok, f"RSI({period}) {previous:.0f} on the previous candle, then a {'green' if buy else 'red'} candle" if ok else None
 
 
+
+def clock_minutes(hhmm) -> int:
+    """"03:05" -> 185 (minutes after midnight). Raises ValueError on a bad time."""
+    hours, minutes = (int(x) for x in str(hhmm).split(":"))
+    if not (0 <= hours < 24 and 0 <= minutes < 60):
+        raise ValueError(f"bad time {hhmm!r}, use HH:MM")
+    return hours * 60 + minutes
+
+
+def session_range_breakout(df: pd.DataFrame, buy: bool, p: dict, s: dict):
+    """Today's start-end range (server time, e.g. the quiet 03:05-06:05) and the FIRST candle that closes beyond it.
+
+    BUY: the last candle closed above the range high and no candle since the range ended had closed above it.
+    SELL: the same below the range low. Only candles that open before last_entry count. With max_range_pct
+    (default: the strategy's sl_percent), a range wider than that % of price is skipped for the day.
+    """
+    start, end, last = clock_minutes(p.get("start", "03:05")), clock_minutes(p.get("end", "06:05")), clock_minutes(p.get("last_entry", "15:00"))
+    index = df.index
+    day = index[-1].normalize()
+    minute = (index - index.normalize()).total_seconds() // 60
+    today = index.normalize() == day
+    if not (end <= minute[-1] < last) or index[0] > day + pd.Timedelta(minutes=start):
+        return False, None  # outside the entry window, or the loaded candles do not reach back to the range start
+    in_range = today & (minute >= start) & (minute < end)
+    if not in_range.any():
+        return False, None
+    high, low = df["high"][in_range].max(), df["low"][in_range].min()
+    closes = df["close"][today & (minute >= end)]
+    beyond = closes > high if buy else closes < low
+    if not beyond.iloc[-1] or beyond.iloc[:-1].any():
+        return False, None
+    limit = p.get("max_range_pct", s.get("sl_percent"))
+    width = (high - low) / closes.iloc[-1] * 100
+    if limit and width > limit:
+        return False, f"range {width:.2f}% wide (over {limit}%, skipped)"
+    label = f"{p.get('start', '03:05')}-{p.get('end', '06:05')}"
+    level = f"high {high:.5g}" if buy else f"low {low:.5g}"
+    return True, f"first close beyond the {label} range {level} (range {width:.2f}% of price)"
+
 CHECKS = {
     "price_vs_ema": price_vs_ema,
     "rsi_room": rsi_room,
@@ -207,10 +246,11 @@ CHECKS = {
     "volume_above_avg": volume_above_avg,
     "supertrend": supertrend_check,
     "rsi_reversal": rsi_reversal,
+    "session_range_breakout": session_range_breakout,
 }
 ACTIONS = ("signal", "alert")
-LEVEL_SETTINGS = ("swing_lookback", "sl_atr_buffer", "min_sl_atr", "risk_reward")
-DIRECTION_METHODS = ("trend", "ema_alignment")
+LEVEL_SETTINGS = ("swing_lookback", "sl_atr_buffer", "min_sl_atr", "risk_reward", "sl_percent")
+DIRECTION_METHODS = ("trend", "ema_alignment", "none")  # none = no trend filter, both sides
 
 
 @dataclass
@@ -237,7 +277,7 @@ class Strategy:
     direction_timeframe: str
     direction_points: int
     rules: list[Rule]  # enabled rules only, in file order
-    direction_method: str = "trend"  # trend = price beyond both EMAs | ema_alignment = fast vs slow EMA only
+    direction_method: str = "trend"  # trend = price beyond both EMAs | ema_alignment = fast vs slow EMA | none = both sides
     description: str = ""
     min_confidence: int | None = None  # None = strategy.min_confidence in config.yaml
     cooldown_minutes: int | None = None  # None = strategy.cooldown_minutes in config.yaml
@@ -246,6 +286,8 @@ class Strategy:
     confirm_candles: int = 0  # >0: enter only if the next N candles break the signal candle's low (SELL) / high (BUY)
     levels: dict = field(default_factory=dict)  # overrides of the stop-loss / target settings in config.yaml
     max_hold_minutes: int | None = None  # time stop: close the trade at market after this long (None = no limit)
+    symbols: list[str] | None = None  # only check these symbols (None = every symbol in config.yaml)
+    close_at: str | None = None  # "HH:MM" server time: close the trade at market then, the same day (None = no limit)
 
     def settings(self, strategy_cfg: dict) -> dict:
         """config.yaml's strategy settings with this strategy's own values on top."""
@@ -264,7 +306,7 @@ class Strategy:
 
 STRATEGY_KEYS = {
     "name", "description", "enabled", "direction", "entry_timeframe", "min_confidence", "cooldown_minutes", "min_triggers",
-    "confirm_candles", "levels", "action", "rules", "max_hold_minutes",
+    "confirm_candles", "levels", "action", "rules", "max_hold_minutes", "close_at", "symbols",
 }
 
 
@@ -300,6 +342,18 @@ def load_strategies(cfg: dict) -> list[Strategy]:
         hold = item.get("max_hold_minutes")
         if hold is not None and (not isinstance(hold, int) or hold <= 0):
             raise ValueError(f"{where}: max_hold_minutes must be a whole number of minutes above 0")
+        only = item.get("symbols")
+        if only is not None and (not isinstance(only, list) or not all(isinstance(x, str) for x in only)):
+            raise ValueError(f"{where}: symbols must be a list like [XAUUSD]")
+        close_at = item.get("close_at")
+        if close_at is not None:
+            try:
+                clock_minutes(close_at)
+            except (TypeError, ValueError):
+                raise ValueError(f"{where}: close_at must be a time like \"18:55\" (server time)") from None
+        sl_percent = (item.get("levels") or {}).get("sl_percent")
+        if sl_percent is not None and (not isinstance(sl_percent, (int, float)) or not 0 < sl_percent < 50):
+            raise ValueError(f"{where}: levels.sl_percent must be a number above 0, e.g. 1.0 for a 1% stop")
         if not any(r.trigger for r in rules):
             raise ValueError(f"{where}: at least one enabled rule must have trigger: true")
         if item.get("enabled", True):
@@ -318,6 +372,8 @@ def load_strategies(cfg: dict) -> list[Strategy]:
                     confirm_candles=int(item.get("confirm_candles", 0) or 0),
                     levels=dict(item.get("levels") or {}),
                     max_hold_minutes=hold,
+                    close_at=str(close_at) if close_at is not None else None,
+                    symbols=list(only) if only is not None else None,
                 )
             )
     if not strategies:

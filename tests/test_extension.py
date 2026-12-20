@@ -99,8 +99,10 @@ def test_backtest_extensions_keep_their_numbers():
     assert all(t.extensions == 0 for t in fixed)
     for t in extended:
         risk = abs(t.entry - t.initial_sl)
-        assert t.base_rr + t.extensions <= cfg["target_extension"]["max_rr"] + 1e-9
+        if t.base_rr >= cfg["target_extension"]["max_rr"]:
+            assert t.extensions == 0  # a target already at/over the cap (e.g. gold_range_breakout's 10R) is never pushed
         if t.extensions:
+            assert t.base_rr + t.extensions <= cfg["target_extension"]["max_rr"] + 1e-9
             assert abs(t.tp - t.entry) / risk == pytest.approx(t.base_rr + t.extensions, abs=0.01)
             assert (t.sl - t.entry) * (1 if t.side == "BUY" else -1) >= 0  # profit locked or breakeven
         if t.outcome == "locked":
