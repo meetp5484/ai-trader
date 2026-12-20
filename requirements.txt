@@ -11,7 +11,6 @@ pytest>=8.0
 MetaTrader5>=5.0.45; sys_platform == "win32"
 # WhatsApp messages through WhatsApp Web in your default browser (notify.channel: whatsapp)
 pyautogui>=0.9.54; sys_platform == "win32"
-# Cloud server only (data_source: tradingview): unofficial TradingView downloader + time zones
-tvdatafeed @ git+https://github.com/rongardF/tvdatafeed.git ; sys_platform != "win32"
+# data_source: tradingview (the downloader itself is in trader/tvdatafeed.py) + time zones
 websocket-client>=1.6
 tzdata

@@ -159,7 +159,8 @@ def to_server_time(utc: pd.DatetimeIndex | pd.Timestamp, server_timezone: str):
 
 
 class TradingViewSource:
-    """Candles from TradingView through the unofficial `tvdatafeed` library - works on Linux, e.g. a cloud server.
+    """Candles from TradingView through the unofficial tvdatafeed code (trader/tvdatafeed.py) - works anywhere,
+    e.g. a Linux cloud server or Kaggle.
 
     It logs in like a browser (TV_USERNAME / TV_PASSWORD in .env). That is against TradingView's terms and
     can break when TradingView changes its site, so use a spare TradingView account.
@@ -183,7 +184,7 @@ class TradingViewSource:
         self._clock = clock or (lambda: pd.Timestamp.now(tz="UTC"))
         if client_factory is None:
             def client_factory():
-                from tvDatafeed import TvDatafeed  # imported here so the bot runs without it on your PC
+                from .tvdatafeed import TvDatafeed
 
                 return TvDatafeed(username, password)
             if not (username and password):
@@ -265,10 +266,8 @@ class TradingViewSource:
 
     @staticmethod
     def _interval(timeframe: str):
-        try:
-            from tvDatafeed import Interval
-        except ImportError:  # tests use a fake client
-            return TV_INTERVALS[timeframe]
+        from .tvdatafeed import Interval
+
         return getattr(Interval, TV_INTERVALS[timeframe])
 
     @staticmethod

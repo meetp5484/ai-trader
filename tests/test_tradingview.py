@@ -14,7 +14,7 @@ from trader.data import TradingViewSource, to_server_time  # noqa: E402
 
 
 class FakeTV:
-    """Stands in for tvDatafeed.TvDatafeed: candles up to `now`, the last one still forming, with naive
+    """Stands in for trader.tvdatafeed.TvDatafeed: candles up to `now`, the last one still forming, with naive
     LOCAL times like the real library (datetime.fromtimestamp)."""
 
     def __init__(self, clock, fail_times=0):
@@ -28,7 +28,7 @@ class FakeTV:
         if self.fail_times:
             self.fail_times -= 1
             raise ConnectionError("websocket closed")
-        minutes = {"in_5_minute": 5, "in_15_minute": 15, "in_1_hour": 60, "in_4_hour": 240}[interval]
+        minutes = {"in_5_minute": 5, "in_15_minute": 15, "in_1_hour": 60, "in_4_hour": 240}[interval.name]
         now = self.data_until or self.clock()
         last = now.floor(f"{minutes}min")  # the forming candle
         starts = pd.date_range(end=last, periods=n_bars, freq=f"{minutes}min")
